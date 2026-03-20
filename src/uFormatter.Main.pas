@@ -1,4 +1,4 @@
-﻿unit uFormatter.Main;
+unit uFormatter.Main;
 
 interface
 
@@ -11,18 +11,16 @@ type
     class procedure ShowUsage;
     class procedure Log(const strTag, strMsg: string);
     class function FindConfigFile: string;
-    class procedure RunFormatter(const strPath: string;
-      const bWebServerActive: Boolean);
-    class procedure RunWebServer(const strConfigPath: string;
-      const bWaitForEnter: Boolean);
+    class procedure RunFormatter(const strPath: string);
+    class procedure RunFMXConfig(const strConfigPath: string);
   end;
 
 implementation
 
 uses
   System.SysUtils, System.IOUtils, System.Types, System.Classes,
-  Winapi.Windows,
-  uFormatter.Config, uDelphi.Formatter, uWeb.Server;
+  Winapi.Windows, FMX.Forms,
+  uFormatter.Config, uDelphi.Formatter, uFormatter.Config.View;
 
 const
   BANNER_LINE = '================================================================';
@@ -45,8 +43,8 @@ begin
   Writeln('USO:');
   Writeln('  Formatter.exe <arquivo>    - Formata um arquivo (.pas, .dpr ou .inc)');
   Writeln('  Formatter.exe <diretorio>  - Formata todos .pas/.dpr/.inc no dir');
-  Writeln('  Formatter.exe <dir> /config - Formata + abre config web');
-  Writeln('  Formatter.exe /config      - Apenas config web');
+  Writeln('  Formatter.exe <dir> /config - Configura (GUI) e depois formata');
+  Writeln('  Formatter.exe /config      - Apenas abre configuracao (GUI)');
   Writeln;
   Writeln('EXEMPLOS:');
   Writeln('  Formatter.exe C:\Projetos\MeuApp\MeuApp.dpr');
@@ -55,7 +53,7 @@ begin
   Writeln('  Formatter.exe C:\Projetos\MeuApp');
   Writeln;
   Writeln('OPCOES:');
-  Writeln('  /config    Abre servidor web de configuracao em http://localhost:8080');
+  Writeln('  /config    Abre janela grafica de configuracao');
   Writeln;
   Writeln('CONFIG:');
   Writeln('  O arquivo Formatter.config deve estar no mesmo diretorio do exe');
@@ -90,50 +88,27 @@ begin
   Result := TPath.Combine(strExeDir, 'Formatter.config');
 end;
 
-class procedure TFormatterApp.RunWebServer(const strConfigPath: string;
-  const bWaitForEnter: Boolean);
+class procedure TFormatterApp.RunFMXConfig(const strConfigPath: string);
 var
-  objConfig: TFormatterConfig;
-  objServer: TFormatterWebServer;
+  frmConfig: TfrmFormatterConfig;
 begin
-  Log('WEB', 'Iniciando servidor de configuracao...');
-  Log('WEB', 'Config: ' + strConfigPath);
+  Log('GUI', 'Iniciando interface de configuracao...');
+  Log('GUI', 'Config: ' + strConfigPath);
 
-  objConfig := TFormatterConfig.Create(strConfigPath);
-  try
-    objConfig.Load;
-
-    objServer := TFormatterWebServer.Create(objConfig, 8080);
-    try
-      objServer.Start;
-      Log('WEB', 'Servidor ativo em http://localhost:8080');
-      Log('WEB', 'Abrindo browser...');
-      objServer.OpenBrowser;
-      Writeln;
-
-      if bWaitForEnter then
-      begin
-        Writeln('Pressione Enter para encerrar o servidor web...');
-        Readln;
-        objServer.Stop;
-        Log('WEB', 'Servidor encerrado.');
-      end;
-    finally
-      if not bWaitForEnter then
-      begin
-        // Caller will handle shutdown
-      end
-      else
-        objServer.Free;
-    end;
-  finally
-    if bWaitForEnter then
-      objConfig.Free;
-  end;
+  // Initialize FMX Application
+  Application.Initialize;
+  Application.CreateForm(TfrmFormatterConfig, frmConfig);
+  // Re-create the form with the specific config path
+  frmConfig.Free;
+  frmConfig := TfrmFormatterConfig.Create(Application, strConfigPath);
+  Application.MainForm := frmConfig;
+  
+  Application.Run;
+  
+  Log('GUI', 'Configuracao encerrada.');
 end;
 
-class procedure TFormatterApp.RunFormatter(const strPath: string;
-  const bWebServerActive: Boolean);
+class procedure TFormatterApp.RunFormatter(const strPath: string);
 const
   SUPPORTED_EXTS: array[0..2] of string = ('*.pas', '*.dpr', '*.inc');
 var
@@ -158,9 +133,9 @@ begin
   strConfigPath := FindConfigFile;
   Log('CONFIG', 'Carregando: ' + strConfigPath);
 
-  if not TFile.Exists(strConfigPath) then
+  if not TFile.Exists(strConfigPath) and not TFile.Exists(strConfigPath + '.json') then
   begin
-    Log('AVISO', 'Arquivo Formatter.config nao encontrado. Usando valores padrao.');
+    Log('AVISO', 'Arquivo Formatter.config(.json) nao encontrado. Usando valores padrao.');
   end;
 
   objConfig := TFormatterConfig.Create(strConfigPath);
@@ -289,8 +264,6 @@ var
   lstrPaths: TArray<string>;
   iPathCount: Integer;
   strConfigPath: string;
-  objConfig: TFormatterConfig;
-  objServer: TFormatterWebServer;
 begin
   ShowBanner;
 
@@ -318,32 +291,12 @@ begin
     end;
   end;
 
-  // Mode: /config only — start server and wait
+  strConfigPath := FindConfigFile;
+
+  // Mode: /config only
   if bConfigMode and (iPathCount = 0) then
   begin
-    strConfigPath := FindConfigFile;
-    objConfig := TFormatterConfig.Create(strConfigPath);
-    try
-      objConfig.Load;
-      objServer := TFormatterWebServer.Create(objConfig, 8080);
-      try
-        Log('WEB', 'Iniciando servidor de configuracao...');
-        Log('WEB', 'Config: ' + strConfigPath);
-        objServer.Start;
-        Log('WEB', 'Servidor ativo em http://localhost:8080');
-        Log('WEB', 'Abrindo browser...');
-        objServer.OpenBrowser;
-        Writeln;
-        Writeln('Pressione Enter para encerrar o servidor e sair...');
-        Readln;
-        objServer.Stop;
-        Log('WEB', 'Servidor encerrado.');
-      finally
-        objServer.Free;
-      end;
-    finally
-      objConfig.Free;
-    end;
+    RunFMXConfig(strConfigPath);
     Exit;
   end;
 
@@ -352,44 +305,14 @@ begin
   begin
     if bConfigMode then
     begin
-      // Start web server in background (separate thread via Indy's built-in threading)
-      strConfigPath := FindConfigFile;
-      objConfig := TFormatterConfig.Create(strConfigPath);
-      try
-        objConfig.Load;
-        objServer := TFormatterWebServer.Create(objConfig, 8080);
-        try
-          Log('WEB', 'Servidor de configuracao iniciado em http://localhost:8080');
-          objServer.Start;
-          objServer.OpenBrowser;
-          Writeln;
-
-          // Format files
-          for iIdx := 0 to iPathCount - 1 do
-            RunFormatter(lstrPaths[iIdx], True);
-
-          Writeln;
-          Writeln('Pressione Enter para encerrar o servidor web e sair...');
-          Readln;
-          objServer.Stop;
-          Log('WEB', 'Servidor encerrado.');
-        finally
-          objServer.Free;
-        end;
-      finally
-        objConfig.Free;
-      end;
-    end
-    else
-    begin
-      // Format files only
-      for iIdx := 0 to iPathCount - 1 do
-        RunFormatter(lstrPaths[iIdx], False);
+      // Run GUI first, wait for close, then format
+      RunFMXConfig(strConfigPath);
+      Writeln;
     end;
-  end
-  else
-  begin
-    ShowUsage;
+
+    // Format files
+    for iIdx := 0 to iPathCount - 1 do
+      RunFormatter(lstrPaths[iIdx]);
   end;
 end;
 

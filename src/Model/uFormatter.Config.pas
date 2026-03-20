@@ -1,4 +1,4 @@
-unit uFormatter.Config;
+﻿unit uFormatter.Config;
 
 interface
 
@@ -101,13 +101,15 @@ type
 
   TFormatterConfig = class
   private
-    FstrConfigPath: string;
+    FstrXmlPath: string;   // legacy XML path (Formatter.config)
+    FstrJsonPath: string;  // active config path (Formatter.config.json)
     FobjConfig: TDelphiFormatterConfig;
 
     procedure LoadDefaults;
+    procedure LoadFromXml(const strXml: string);
+    procedure SaveCurrentAsJson;
+
     function ExtractOptionValue(const strXml, strOptionName: string): string;
-    function SetOptionValue(const strXml, strOptionName, strNewValue: string): string;
-    function BoolStr(const bVal: Boolean): string;
     function StrBool(const strVal: string; const bDefault: Boolean): Boolean;
     function StrInt(const strVal: string; const iDefault: Integer): Integer;
   public
@@ -118,7 +120,7 @@ type
     procedure FromJson(const objJson: TJSONObject);
 
     property DelphiConfig: TDelphiFormatterConfig read FobjConfig write FobjConfig;
-    property ConfigPath: string read FstrConfigPath;
+    property ConfigPath: string read FstrJsonPath;
   end;
 
 implementation
@@ -127,13 +129,9 @@ implementation
 
 constructor TFormatterConfig.Create(const strConfigPath: string);
 begin
-  FstrConfigPath := strConfigPath;
+  FstrXmlPath  := strConfigPath;
+  FstrJsonPath := strConfigPath + '.json';
   LoadDefaults;
-end;
-
-function TFormatterConfig.BoolStr(const bVal: Boolean): string;
-begin
-  if bVal then Result := 'True' else Result := 'False';
 end;
 
 function TFormatterConfig.StrBool(const strVal: string; const bDefault: Boolean): Boolean;
@@ -164,7 +162,6 @@ begin
   iNamePos := Pos(strSearch, strXml);
   if iNamePos = 0 then Exit;
 
-  // Find the full tag boundaries (from '<' backwards to '/>' forwards)
   iTagStart := iNamePos;
   while (iTagStart > 1) and (strXml[iTagStart] <> '<') do
     Dec(iTagStart);
@@ -172,59 +169,19 @@ begin
   iTagEnd := PosEx('/>', strXml, iNamePos);
   if iTagEnd = 0 then Exit;
 
-  // Extract the complete tag text (including the closing "/>")
   strTag := Copy(strXml, iTagStart, iTagEnd - iTagStart + 2);
 
-  // Filter: only process options that have Levels="Formatter"
   if Pos('Levels="Formatter"', strTag) = 0 then Exit;
 
-  // Extract the Value attribute from within the tag
   iValueStart := Pos('Value="', strTag);
   if iValueStart = 0 then Exit;
-  Inc(iValueStart, 7); // skip past 'Value="'
+  Inc(iValueStart, 7);
   iValueEnd := PosEx('"', strTag, iValueStart);
   if iValueEnd = 0 then Exit;
 
   Result := Copy(strTag, iValueStart, iValueEnd - iValueStart);
 end;
 
-function TFormatterConfig.SetOptionValue(const strXml, strOptionName, strNewValue: string): string;
-var
-  strSearch: string;
-  iTagStart, iTagEnd: Integer;
-  strOldTag, strNewTag: string;
-  iNamePos, iValueStart, iValueEnd: Integer;
-begin
-  Result := strXml;
-  strSearch := 'Name="' + strOptionName + '"';
-  iNamePos := Pos(strSearch, strXml);
-  if iNamePos = 0 then Exit;
-
-  // Find the start of this Option tag
-  iTagStart := iNamePos;
-  while (iTagStart > 1) and (strXml[iTagStart] <> '<') do
-    Dec(iTagStart);
-
-  // Find the end of the tag
-  iTagEnd := PosEx('/>', strXml, iNamePos);
-  if iTagEnd = 0 then Exit;
-  Inc(iTagEnd, 1);
-
-  strOldTag := Copy(strXml, iTagStart, iTagEnd - iTagStart + 1);
-
-  // Replace value in the tag
-  iValueStart := Pos('Value="', strOldTag);
-  if iValueStart = 0 then Exit;
-  Inc(iValueStart, 7);
-  iValueEnd := PosEx('"', strOldTag, iValueStart);
-  if iValueEnd = 0 then Exit;
-
-  strNewTag := Copy(strOldTag, 1, iValueStart - 1) +
-               strNewValue +
-               Copy(strOldTag, iValueEnd, MaxInt);
-
-  Result := StringReplace(strXml, strOldTag, strNewTag, []);
-end;
 
 procedure TFormatterConfig.LoadDefaults;
 begin
@@ -237,10 +194,10 @@ begin
   FobjConfig.bIndentBlockContents := True;
   FobjConfig.bIndentBrackets := False;
   FobjConfig.bIndentBeginAndEnd := False;
-  FobjConfig.bIndentFunctionImplementationBody := False;
+  FobjConfig.bIndentFunctionImplementationBody := True;
   FobjConfig.bIndentInnerFunctionImplementation := True;
   FobjConfig.bIndentAfterSections := False;
-  FobjConfig.bIndentClassDefinitionBody := False;
+  FobjConfig.bIndentClassDefinitionBody := True;
   FobjConfig.bIndentCaseContents := True;
   FobjConfig.bIndentCaseLabels := True;
   FobjConfig.strDecreaseLabelsIndent := 'ToOneIndent';
@@ -314,9 +271,7 @@ begin
   FobjConfig.iAlignMaxUnalignedLines := 0;
 end;
 
-procedure TFormatterConfig.Load;
-var
-  strXml: string;
+procedure TFormatterConfig.LoadFromXml(const strXml: string);
 
   function GetStr(const strName, strDefault: string): string;
   var
@@ -337,10 +292,6 @@ var
   end;
 
 begin
-  if not TFile.Exists(FstrConfigPath) then Exit;
-
-  strXml := TFile.ReadAllText(FstrConfigPath, TEncoding.UTF8);
-
   FobjConfig.iTabSize := GetInt('TabSize', 2);
   FobjConfig.iIndentSize := GetInt('IndentSize', 2);
   FobjConfig.bUseTabs := GetBool('UseTabs', False);
@@ -350,10 +301,10 @@ begin
   FobjConfig.bIndentBlockContents := GetBool('IndentBlockContents', True);
   FobjConfig.bIndentBrackets := GetBool('IndentBrackets', False);
   FobjConfig.bIndentBeginAndEnd := GetBool('IndentBeginAndEnd', False);
-  FobjConfig.bIndentFunctionImplementationBody := GetBool('IndentFunctionImplementationBody', False);
+  FobjConfig.bIndentFunctionImplementationBody := GetBool('IndentFunctionImplementationBody', True);
   FobjConfig.bIndentInnerFunctionImplementation := GetBool('IndentInnerFunctionImplementation', True);
   FobjConfig.bIndentAfterSections := GetBool('IndentAfterSections', False);
-  FobjConfig.bIndentClassDefinitionBody := GetBool('IndentClassDefinitionBody', False);
+  FobjConfig.bIndentClassDefinitionBody := GetBool('IndentClassDefinitionBody', True);
   FobjConfig.bIndentCaseContents := GetBool('IndentCaseContents', True);
   FobjConfig.bIndentCaseLabels := GetBool('IndentCaseLabels', True);
   FobjConfig.strDecreaseLabelsIndent := GetStr('DecreaseLabelsIndent', 'ToOneIndent');
@@ -427,125 +378,75 @@ begin
   FobjConfig.iAlignMaxUnalignedLines := GetInt('AlignMaxUnalignedLines', 0);
 end;
 
-procedure TFormatterConfig.Save;
+procedure TFormatterConfig.SaveCurrentAsJson;
 var
-  strXml: string;
-
-  procedure SetVal(const strName, strValue: string);
-  begin
-    strXml := SetOptionValue(strXml, 'DelphiFormatter.' + strName, strValue);
-  end;
-
-  procedure SetBool(const strName: string; const bVal: Boolean);
-  begin
-    SetVal(strName, BoolStr(bVal));
-  end;
-
-  procedure SetInt(const strName: string; const iVal: Integer);
-  begin
-    SetVal(strName, IntToStr(iVal));
-  end;
-
+  objJson: TJSONObject;
+  strDir: string;
 begin
-  if not TFile.Exists(FstrConfigPath) then Exit;
+  strDir := ExtractFileDir(FstrJsonPath);
+  if (strDir <> '') and not TDirectory.Exists(strDir) then
+    TDirectory.CreateDirectory(strDir);
+  objJson := ToJson;
+  try
+    TFile.WriteAllText(FstrJsonPath, objJson.Format(2), TEncoding.UTF8);
+  finally
+    objJson.Free;
+  end;
+end;
 
-  strXml := TFile.ReadAllText(FstrConfigPath, TEncoding.UTF8);
+procedure TFormatterConfig.Load;
+var
+  strXml, strJson: string;
+  objJson: TJSONObject;
+  strImported: string;
+begin
+  // If XML exists (new build deployed it): import it, save as JSON, remove XML
+  if TFile.Exists(FstrXmlPath) then
+  begin
+    strXml := TFile.ReadAllText(FstrXmlPath, TEncoding.UTF8);
+    LoadFromXml(strXml);
+    SaveCurrentAsJson;
+    strImported := FstrXmlPath + '.imported';
+    if TFile.Exists(strImported) then
+      TFile.Delete(strImported);
+    try
+      TFile.Move(FstrXmlPath, strImported);
+    except
+      TFile.Delete(FstrXmlPath);
+    end;
+    Exit;
+  end;
 
-  SetInt('TabSize', FobjConfig.iTabSize);
-  SetInt('IndentSize', FobjConfig.iIndentSize);
-  SetBool('UseTabs', FobjConfig.bUseTabs);
-  SetBool('IndentAsm', FobjConfig.bIndentAsm);
-  SetBool('IndentCompilerDirectives', FobjConfig.bIndentCompilerDirectives);
-  SetVal('IndentComments', FobjConfig.strIndentComments);
-  SetBool('IndentBlockContents', FobjConfig.bIndentBlockContents);
-  SetBool('IndentBrackets', FobjConfig.bIndentBrackets);
-  SetBool('IndentBeginAndEnd', FobjConfig.bIndentBeginAndEnd);
-  SetBool('IndentFunctionImplementationBody', FobjConfig.bIndentFunctionImplementationBody);
-  SetBool('IndentInnerFunctionImplementation', FobjConfig.bIndentInnerFunctionImplementation);
-  SetBool('IndentAfterSections', FobjConfig.bIndentAfterSections);
-  SetBool('IndentClassDefinitionBody', FobjConfig.bIndentClassDefinitionBody);
-  SetBool('IndentCaseContents', FobjConfig.bIndentCaseContents);
-  SetBool('IndentCaseLabels', FobjConfig.bIndentCaseLabels);
-  SetVal('DecreaseLabelsIndent', FobjConfig.strDecreaseLabelsIndent);
-  SetInt('ContinuationIndent', FobjConfig.iContinuationIndent);
-  SetBool('ExtraIndentAfterElseInCase', FobjConfig.bExtraIndentAfterElseInCase);
-  SetInt('DoNotIndentAfterPos', FobjConfig.iDoNotIndentAfterPos);
-  SetVal('AssignSpaces', FobjConfig.strAssignSpaces);
-  SetVal('MathOperatorSpaces', FobjConfig.strMathOperatorSpaces);
-  SetVal('UnaryPreOperatorSpaces', FobjConfig.strUnaryPreOperatorSpaces);
-  SetVal('ColonSpaces', FobjConfig.strColonSpaces);
-  SetVal('ColonInFormatSpaces', FobjConfig.strColonInFormatSpaces);
-  SetVal('CommaSpaces', FobjConfig.strCommaSpaces);
-  SetVal('SemicolonSpaces', FobjConfig.strSemicolonSpaces);
-  SetBool('BracketSpaces', FobjConfig.bBracketSpaces);
-  SetBool('SquareBracketSpaces', FobjConfig.bSquareBracketSpaces);
-  SetBool('TemplateBracketSpaces', FobjConfig.bTemplateBracketSpaces);
-  SetVal('CommentStartInlineSpaces', FobjConfig.strCommentStartInlineSpaces);
-  SetVal('CommentBracesSpaces', FobjConfig.strCommentBracesSpaces);
-  SetVal('ResolveSpaceConflictAs', FobjConfig.strResolveSpaceConflictAs);
-  SetVal('SpaceAfterFunction', FobjConfig.strSpaceAfterFunction);
-  SetVal('NewLineAfterLabel', FobjConfig.strNewLineAfterLabel);
-  SetVal('NewLineForEachVarAndConstElement', FobjConfig.strNewLineForEachVarAndConstElement);
-  SetVal('NewLineForEachUseElement', FobjConfig.strNewLineForEachUseElement);
-  SetVal('NewLineAfterUses', FobjConfig.strNewLineAfterUses);
-  SetVal('NewLineForEachLabelElement', FobjConfig.strNewLineForEachLabelElement);
-  SetVal('NewLineBeforeBeginInControlBlock', FobjConfig.strNewLineBeforeBeginInControlBlock);
-  SetVal('NewLineBeforeSimpleInstructionInControlBlock', FobjConfig.strNewLineBeforeSimpleInstructionInControlBlock);
-  SetVal('NewLineBeforeSimpleInstructionInTryCatchBlock', FobjConfig.strNewLineBeforeSimpleInstructionInTryCatchBlock);
-  SetVal('NewLineAfterBeginInMethodDefinition', FobjConfig.strNewLineAfterBeginInMethodDefinition);
-  SetVal('NewLineAfterBeginInControlBlock', FobjConfig.strNewLineAfterBeginInControlBlock);
-  SetVal('NewLineAfterOtherBegin', FobjConfig.strNewLineAfterOtherBegin);
-  SetBool('NewLineAfterSemicolon', FobjConfig.bNewLineAfterSemicolon);
-  SetBool('NewLineBetweenElseAndIf', FobjConfig.bNewLineBetweenElseAndIf);
-  SetBool('RemoveNewLinesInEndElseBegin', FobjConfig.bRemoveNewLinesInEndElseBegin);
-  SetBool('RemoveNewLinesInEndElseIf', FobjConfig.bRemoveNewLinesInEndElseIf);
-  SetBool('NewLineInPropertyDeclaration', FobjConfig.bNewLineInPropertyDeclaration);
-  SetBool('NewLineFunctionAnonym1', FobjConfig.bNewLineFunctionAnonym1);
-  SetBool('NewLineFunctionAnonym2', FobjConfig.bNewLineFunctionAnonym2);
-  SetBool('NewLineBeforeThen', FobjConfig.bNewLineBeforeThen);
-  SetVal('NewLineInClassInheritances', FobjConfig.strNewLineInClassInheritances);
-  SetVal('NewLineParamTypesInFunction', FobjConfig.strNewLineParamTypesInFunction);
-  SetVal('NewLineParamValuesInFunction', FobjConfig.strNewLineParamValuesInFunction);
-  SetVal('NewLineFunctionType', FobjConfig.strNewLineFunctionType);
-  SetInt('MaxNumOfEmptyLines', FobjConfig.iMaxNumOfEmptyLines);
-  SetInt('NumOfEmptyLinesAsSeparatorInInterfaceSection', FobjConfig.iNumOfEmptyLinesAsSeparatorInInterfaceSection);
-  SetInt('NumOfEmptyLinesAsSeparatorInImplementationSection', FobjConfig.iNumOfEmptyLinesAsSeparatorInImplementationSection);
-  SetInt('NumOfEmptyLinesBeforeVisibility', FobjConfig.iNumOfEmptyLinesBeforeVisibility);
-  SetInt('NumOfEmptyLinesBeforeSubsection', FobjConfig.iNumOfEmptyLinesBeforeSubsection);
-  SetInt('NumOfEmptyLinesBeforeTypeKeyword', FobjConfig.iNumOfEmptyLinesBeforeTypeKeyword);
-  SetInt('NumOfEmptyLinesAroundSectionKeyword', FobjConfig.iNumOfEmptyLinesAroundSectionKeyword);
-  SetInt('NumOfEmptyLinesAroundCompilerDirectives', FobjConfig.iNumOfEmptyLinesAroundCompilerDirectives);
-  SetVal('LineBreak', FobjConfig.strLineBreak);
-  SetInt('RightMargin', FobjConfig.iRightMargin);
-  SetBool('TrimSource', FobjConfig.bTrimSource);
-  SetVal('FormatArrayInitialization', FobjConfig.strFormatArrayInitialization);
-  SetBool('KeepUserLinebreaks', FobjConfig.bKeepUserLinebreaks);
-  SetVal('KeywordsCapitalization', FobjConfig.strKeywordsCapitalization);
-  SetVal('CompilerDirectivesCapitalization', FobjConfig.strCompilerDirectivesCapitalization);
-  SetVal('NumbersCapitalization', FobjConfig.strNumbersCapitalization);
-  SetVal('OtherWordsCapitalization', FobjConfig.strOtherWordsCapitalization);
-  SetBool('AlignAssignments', FobjConfig.bAlignAssignments);
-  SetBool('AlignTypeNames', FobjConfig.bAlignTypeNames);
-  SetBool('AlignConst', FobjConfig.bAlignConst);
-  SetBool('AlignInitializations', FobjConfig.bAlignInitializations);
-  SetBool('AlignTypeDefs', FobjConfig.bAlignTypeDefs);
-  SetBool('AlignParameterTypes', FobjConfig.bAlignParameterTypes);
-  SetBool('AlignEndOfLineComments', FobjConfig.bAlignEndOfLineComments);
-  SetBool('AlignProperties', FobjConfig.bAlignProperties);
-  SetBool('AlignTypeColon', FobjConfig.bAlignTypeColon);
-  SetInt('AlignMaxColumn', FobjConfig.iAlignMaxColumn);
-  SetInt('AlignMaxUnalignedLines', FobjConfig.iAlignMaxUnalignedLines);
+  // Load from JSON; create it with defaults if missing
+  if TFile.Exists(FstrJsonPath) then
+  begin
+    strJson := TFile.ReadAllText(FstrJsonPath, TEncoding.UTF8);
+    objJson := TJSONObject.ParseJSONValue(strJson) as TJSONObject;
+    if Assigned(objJson) then
+    try
+      FromJson(objJson);
+    finally
+      objJson.Free;
+    end;
+  end
+  else
+    SaveCurrentAsJson; // first run: write defaults
+end;
 
-  TFile.WriteAllText(FstrConfigPath, strXml, TEncoding.UTF8);
+procedure TFormatterConfig.Save;
+begin
+  SaveCurrentAsJson;
 end;
 
 function TFormatterConfig.ToJson: TJSONObject;
 begin
   Result := TJSONObject.Create;
-  // Indentation
+  // Editor
+  Result.AddPair('ConfigVersion', TJSONNumber.Create(2));
   Result.AddPair('TabSize', TJSONNumber.Create(FobjConfig.iTabSize));
   Result.AddPair('IndentSize', TJSONNumber.Create(FobjConfig.iIndentSize));
   Result.AddPair('UseTabs', TJSONBool.Create(FobjConfig.bUseTabs));
+  // Indentation
   Result.AddPair('IndentAsm', TJSONBool.Create(FobjConfig.bIndentAsm));
   Result.AddPair('IndentCompilerDirectives', TJSONBool.Create(FobjConfig.bIndentCompilerDirectives));
   Result.AddPair('IndentComments', FobjConfig.strIndentComments);
@@ -662,7 +563,10 @@ procedure TFormatterConfig.FromJson(const objJson: TJSONObject);
     if Assigned(objVal) then Result := StrToIntDef(objVal.Value, iDefault) else Result := iDefault;
   end;
 
+var
+  iCfgVersion: Integer;
 begin
+  iCfgVersion := GetInt('ConfigVersion', 1);
   FobjConfig.iTabSize := GetInt('TabSize', FobjConfig.iTabSize);
   FobjConfig.iIndentSize := GetInt('IndentSize', FobjConfig.iIndentSize);
   FobjConfig.bUseTabs := GetBool('UseTabs', FobjConfig.bUseTabs);
@@ -672,10 +576,18 @@ begin
   FobjConfig.bIndentBlockContents := GetBool('IndentBlockContents', FobjConfig.bIndentBlockContents);
   FobjConfig.bIndentBrackets := GetBool('IndentBrackets', FobjConfig.bIndentBrackets);
   FobjConfig.bIndentBeginAndEnd := GetBool('IndentBeginAndEnd', FobjConfig.bIndentBeginAndEnd);
-  FobjConfig.bIndentFunctionImplementationBody := GetBool('IndentFunctionImplementationBody', FobjConfig.bIndentFunctionImplementationBody);
+  if iCfgVersion < 2 then
+  begin
+    FobjConfig.bIndentFunctionImplementationBody := True;
+    FobjConfig.bIndentClassDefinitionBody := True;
+  end
+  else
+  begin
+    FobjConfig.bIndentFunctionImplementationBody := GetBool('IndentFunctionImplementationBody', True);
+    FobjConfig.bIndentClassDefinitionBody := GetBool('IndentClassDefinitionBody', True);
+  end;
   FobjConfig.bIndentInnerFunctionImplementation := GetBool('IndentInnerFunctionImplementation', FobjConfig.bIndentInnerFunctionImplementation);
   FobjConfig.bIndentAfterSections := GetBool('IndentAfterSections', FobjConfig.bIndentAfterSections);
-  FobjConfig.bIndentClassDefinitionBody := GetBool('IndentClassDefinitionBody', FobjConfig.bIndentClassDefinitionBody);
   FobjConfig.bIndentCaseContents := GetBool('IndentCaseContents', FobjConfig.bIndentCaseContents);
   FobjConfig.bIndentCaseLabels := GetBool('IndentCaseLabels', FobjConfig.bIndentCaseLabels);
   FobjConfig.strDecreaseLabelsIndent := GetStr('DecreaseLabelsIndent', FobjConfig.strDecreaseLabelsIndent);

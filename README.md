@@ -1,49 +1,122 @@
-# Delphi Formatter
+# Delphi Code Formatter
 
-> ⚠️ **Aviso:** Esta aplicação encontra-se atualmente em versão **BETA**. Algumas funcionalidades podem estar instáveis ou sujeitas a alterações.
+> ⚠️ **Aviso:** Este projeto está atualmente em versão **BETA**. Algumas funcionalidades podem estar instáveis ou sujeitas a alterações.
 
-Este projeto é uma ferramenta de formatação de código que utiliza o motor e o arquivo de configuração (`Formatter.config`) do antigo formatador nativo do Delphi (Embarcadero). O objetivo é fornecer uma maneira simples e eficiente de manter o código-fonte padronizado, respeitando as regras de estilo definidas pela sua equipe.
+Ferramenta de formatação de código-fonte Delphi com duas formas de uso: um **executável de linha de comando** (`Formatter.exe`) e um **plugin para a IDE** (`FormatterIDEPlugin.bpl`). Ambos compartilham o mesmo motor de formatação e o mesmo arquivo de configuração (`Formatter.config`).
 
-## ⚙️ Configuração
+---
 
-As regras de formatação — como tamanho da indentação, uso de espaços, alinhamento de variáveis e quebras de linha — ficam armazenadas no arquivo `Formatter.config`. 
+## Componentes
 
-Para facilitar a edição desses parâmetros, a aplicação possui uma interface gráfica moderna e intuitiva (com suporte a múltiplos idiomas, incluindo Português e Inglês).
+| Componente | Descrição |
+|---|---|
+| `Formatter.exe` | Executável CLI para formatar arquivos e diretórios, com interface gráfica de configuração embutida |
+| `FormatterIDEPlugin.bpl` | Plugin OTA instalável na IDE do Delphi, adiciona o atalho `Ctrl+Alt+F` para formatar o arquivo aberto |
+| `Formatter.config` | Arquivo JSON com todas as regras de formatação, compartilhado entre os dois componentes |
 
-Para abrir a tela de configuração, execute o formatador via linha de comando passando o parâmetro `/config`:
+---
 
-```bash
-formatter.exe /config
+## Instalação
+
+### Executável CLI
+
+Copie `Formatter.exe` e `Formatter.config` para o mesmo diretório. Não é necessária instalação adicional.
+
+### Plugin da IDE
+
+1. Abra o projeto `FormatterIDEPlugin.dpk` no Delphi
+2. Clique em **Compile** e depois em **Install**
+3. Certifique-se de que o `Formatter.config` está no mesmo diretório do arquivo `.bpl` gerado
+
+---
+
+## Uso — Linha de Comando
+
+```
+Formatter.exe <arquivo>           Formata um único arquivo (.pas, .dpr, .inc)
+Formatter.exe <diretório>         Formata todos os .pas/.dpr/.inc no diretório
+Formatter.exe /config             Abre a interface gráfica de configuração
+Formatter.exe <diretório> /config Abre a configuração e, ao fechar, formata o diretório
 ```
 
-Ao executar este comando, a interface de configuração será aberta, permitindo ajustar visualmente todas as opções disponíveis para **Delphi** e **C++**. Ao salvar, o arquivo `Formatter.config` será atualizado automaticamente.
+### Exemplos
 
-## ✨ Funcionalidades
-
-*   **Motor Nativo:** Baseado nas opções de formatação robustas e consagradas do Delphi (suportando regras de `Indentation`, `Spaces`, `LineBreaks` e `Align`).
-*   **Suporte Multi-Linguagem (Código):** Permite configurar regras separadas para código **Delphi** e **C++**.
-*   **Interface Gráfica Embutida:** Acesso rápido às configurações através da flag `/config`, sem a necessidade de editar o XML manualmente.
-*   **Internacionalização (UI):** Interface de configuração com suporte a idiomas (Inglês e Português do Brasil), facilitando o entendimento de cada regra.
-
-## 🚀 Exemplos de Uso
-
-Abaixo estão os principais comandos suportados pela ferramenta (via terminal/prompt de comando):
-
-**1. Abrir a Interface de Configuração:**
-Abre a janela para editar as regras do arquivo `Formatter.config`.
 ```bash
-formatter.exe /config
+# Formatar um único arquivo
+Formatter.exe C:\Projetos\MeuApp\src\uUser.pas
+
+# Formatar todos os arquivos de um projeto
+Formatter.exe C:\Projetos\MeuApp\src
+
+# Abrir a interface de configuração
+Formatter.exe /config
+
+# Configurar e depois formatar
+Formatter.exe C:\Projetos\MeuApp\src /config
 ```
 
-**2. Formatar um arquivo específico (Exemplo):**
-Executa o formatador em um arquivo de código-fonte, aplicando as regras definidas no `Formatter.config`.
+> O `Formatter.config` é buscado primeiro no mesmo diretório do executável, depois no diretório de trabalho atual.
+
+---
+
+## Uso — Plugin da IDE
+
+Com o plugin instalado, pressione **`Ctrl+Alt+F`** em qualquer arquivo `.pas`, `.dpr`, `.dpk` ou `.inc` aberto no editor para formatá-lo instantaneamente.
+
+As configurações do plugin podem ser ajustadas em **Tools → Options → Delphi Formatter**.
+
+---
+
+## Configuração
+
+Todas as regras de formatação ficam no arquivo `Formatter.config` (JSON). As principais categorias são:
+
+| Categoria | O que controla |
+|---|---|
+| **Editor** | Tamanho do tab, tamanho da indentação, uso de tabs vs. espaços |
+| **Indentation** | Indentação de blocos `begin/end`, `case`, `asm`, diretivas de compilador, continuação de linha |
+| **Spaces** | Espaços ao redor de operadores (`+`, `-`, `*`, `/`, `:=`), vírgulas, ponto e vírgula, colchetes |
+| **Linebreaks** | Quebra de linha após `begin`, antes de `else`, entre declarações de variáveis, após `uses` |
+| **Align** | Alinhamento de declarações de variáveis e constantes |
+
+Para editar visualmente, use a interface gráfica:
+
 ```bash
-formatter.exe "C:\Caminho\Para\Seu\Arquivo.pas"
+Formatter.exe /config
 ```
 
-*(Nota: Certifique-se de que o arquivo `Formatter.config` esteja no mesmo diretório do executável `formatter.exe` para que as regras sejam aplicadas corretamente durante a formatação).*
+---
 
-## 📂 Estrutura de Arquivos
+## Estrutura do Projeto
 
-*   `formatter.exe`: O executável principal da aplicação (responsável pela formatação e pela interface de configuração).
-*   `Formatter.config`: Arquivo XML contendo as regras de formatação (gerado/atualizado via interface).
+```
+Formatter/
+├── Formatter.exe               Executável CLI (gerado)
+├── Formatter.config            Regras de formatação (JSON)
+├── FormatterIDEPlugin.dpk      Projeto do plugin para a IDE
+├── src/
+│   ├── Formatter.dpr           Projeto do executável CLI
+│   ├── uFormatter.Main.pas     Ponto de entrada do CLI
+│   ├── Model/
+│   │   └── uFormatter.Config.pas         Leitura e escrita do Formatter.config
+│   ├── View/
+│   │   ├── uFormatter.Config.View.pas    Tela de configuração (FMX, usada pelo CLI)
+│   │   └── uFormatter.Config.OptionsFrame.pas  Frame de opções (usada pelo plugin da IDE)
+│   └── Controller/
+│       ├── uDelphi.Lexer.pas             Lexer/tokenizador do código Delphi
+│       ├── uDelphi.Formatter.pas         Motor de formatação
+│       └── uFormatter.IDEPlugin.pas      Integração OTA com a IDE
+```
+
+---
+
+## Arquivos suportados
+
+`.pas` · `.dpr` · `.dpk` · `.inc`
+
+---
+
+## Requisitos
+
+- **Delphi** 12 (Embarcadero RAD Studio 37.0) ou superior
+- Para o plugin: IDE do Delphi com suporte a pacotes OTA (`designide`)

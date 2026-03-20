@@ -1,47 +1,18 @@
-﻿unit uDelphi.Lexer;
+unit uDelphi.Lexer;
 
 interface
 
 uses
-  System.SysUtils, System.Generics.Collections;
+  System.SysUtils, System.Generics.Collections, System.Character;
 
 type
   TDelphiTokenKind = (
-    dtkKeyword,
-    dtkIdentifier,
-    dtkInteger,
-    dtkHexNumber,
-    dtkFloat,
-    dtkString,
-    dtkCharLiteral,
-    dtkAssign,        // :=
-    dtkColon,         // :
-    dtkSemicolon,     // ;
-    dtkComma,         // ,
-    dtkDot,           // .
-    dtkDotDot,        // ..
-    dtkOpenParen,     // (
-    dtkCloseParen,    // )
-    dtkOpenBracket,   // [
-    dtkCloseBracket,  // ]
-    dtkAt,            // @
-    dtkCaret,         // ^
-    dtkPlus,          // +
-    dtkMinus,         // -
-    dtkStar,          // *
-    dtkSlash,         // /
-    dtkEqual,         // =
-    dtkNotEqual,      // <>
-    dtkLess,          // <
-    dtkGreater,       // >
-    dtkLessOrEqual,   // <=
-    dtkGreaterOrEqual,// >=
-    dtkLineComment,   // // comment
-    dtkBlockComment,  // { } or (* *)
-    dtkCompilerDir,   // {$ }
-    dtkWhitespace,
-    dtkNewline,
-    dtkEOF
+    dtkEOF, dtkIdentifier, dtkKeyword, dtkInteger, dtkFloat, dtkHexNumber,
+    dtkString, dtkCharLiteral, dtkAssign, dtkPlus, dtkMinus, dtkStar, dtkSlash,
+    dtkEqual, dtkNotEqual, dtkLess, dtkGreater, dtkLessOrEqual, dtkGreaterOrEqual,
+    dtkColon, dtkComma, dtkSemicolon, dtkOpenParen, dtkCloseParen, dtkOpenBracket,
+    dtkCloseBracket, dtkDot, dtkDotDot, dtkAt, dtkCaret, dtkLineComment,
+    dtkBlockComment, dtkCompilerDir, dtkWhitespace, dtkNewline
   );
 
   TDelphiToken = record
@@ -55,620 +26,442 @@ type
   private
     FstrSource: string;
     FiPos: Integer;
-    FiLen: Integer;
     FiLine: Integer;
     FiCol: Integer;
-    FobjKeywords: TDictionary<string, Boolean>;
-
-    procedure InitKeywords;
     function CurrentChar: Char;
     function PeekChar(iOffset: Integer = 1): Char;
-    function Advance: Char;
-    function MakeToken(const tkKind: TDelphiTokenKind; const strVal: string): TDelphiToken;
-    function AtEnd: Boolean;
-
+    procedure Advance;
+    function IsAtEnd: Boolean;
+    function Match(const cExpected: Char): Boolean;
+    function ReadIdentifierOrKeyword: TDelphiToken;
+    function ReadNumber: TDelphiToken;
     function ReadString: TDelphiToken;
     function ReadCharLiteral: TDelphiToken;
-    function ReadNumber: TDelphiToken;
-    function ReadIdentOrKeyword: TDelphiToken;
     function ReadLineComment: TDelphiToken;
-    function ReadBraceComment: TDelphiToken;
-    function ReadParenStarComment: TDelphiToken;
-    function ReadWhitespace: TDelphiToken;
-    function ReadNewline: TDelphiToken;
+    function ReadBlockCommentOrCompilerDir(cEnd: Char): TDelphiToken;
+    function CreateToken(Kind: TDelphiTokenKind; const Value: string): TDelphiToken;
+    function NextToken: TDelphiToken;
   public
     constructor Create;
-    destructor Destroy; override;
     function Tokenize(const strSource: string): TList<TDelphiToken>;
   end;
 
 implementation
 
 const
-{
-  DELPHI_KEYWORDS: array[0..108] of string = (
-    'absolute', 'abstract', 'and', 'array', 'as', 'asm', 'assembler',
-    'automated', 'begin', 'case', 'cdecl', 'class', 'const', 'constructor',
-    'contains', 'default', 'deprecated', 'destructor', 'dispid',
-    'dispinterface', 'div', 'do', 'downto', 'dynamic', 'else', 'end',
-    'except', 'experimental', 'export', 'exports', 'external', 'far',
-    'file', 'final', 'finalization', 'finally', 'for', 'forward',
-    'function', 'goto', 'helper', 'if', 'implementation', 'implements',
-    'in', 'inherited', 'initialization', 'inline', 'interface', 'is',
-    'label', 'library', 'message', 'mod', 'name', 'near', 'nil', 'not',
-    'object', 'of', 'on', 'operator', 'or', 'out', 'overload', 'override',
-    'packed', 'pascal', 'platform', 'private', 'procedure', 'program',
-    'property', 'protected', 'public', 'published', 'raise', 'read',
-    'readonly', 'record', 'register', 'reintroduce', 'repeat', 'requires',
-    'resourcestring', 'result', 'safecall', 'sealed', 'set', 'shl', 'shr',
-    'stdcall', 'stored', 'string', 'then', 'threadvar', 'to', 'try',
-    'type', 'unit', 'until', 'uses', 'var', 'virtual', 'while', 'with',
-    'write', 'writeonly', 'xor'
-  );
-  }
-  DELPHI_KEYWORDS: array[0..118] of string = (
-    'absolute', 'abstract', 'and', 'array', 'as', 'asm', 'assembler', 'automated',
-    'begin', 'case', 'cdecl', 'class', 'const', 'constructor', 'contains', 'default',
-    'delayed', 'deprecated', 'destructor', 'dispid', 'dispinterface', 'div', 'do',
-    'downto', 'dynamic', 'else', 'end', 'except', 'experimental', 'export', 'exports',
-    'external', 'far', 'file', 'final', 'finalization', 'finally', 'for', 'forward',
-    'function', 'goto', 'helper', 'if', 'implementation', 'implements', 'in', 'index',
-    'inherited', 'initialization', 'inline', 'interface', 'is', 'label', 'library',
-    'local', 'message', 'mod', 'name', 'near', 'nil', 'nodefault', 'not', 'object',
-    'of', 'operator', 'or', 'out', 'overload', 'override', 'package', 'packed',
-    'pascal', 'platform', 'private', 'procedure', 'program', 'property', 'protected',
-    'public', 'published', 'raise', 'read', 'readonly', 'record', 'reference',
-    'register', 'reintroduce', 'repeat', 'requires', 'resident', 'resourcestring',
-    'safecall', 'sealed', 'set', 'shl', 'shr', 'static', 'stdcall', 'stored',
-    'strict', 'string', 'then', 'threadvar', 'to', 'try', 'type', 'unit', 'unsafe',
-    'until', 'uses', 'var', 'varargs', 'virtual', 'while', 'winapi', 'with',
-    'write', 'writeonly', 'xor'
+  Keywords: array[0..112] of string = (
+    'and', 'array', 'as', 'asm', 'begin', 'case', 'class', 'const', 'constructor',
+    'destructor', 'dispinterface', 'div', 'do', 'downto', 'else', 'end', 'except',
+    'exports', 'file', 'finalization', 'finally', 'for', 'function', 'goto', 'if',
+    'implementation', 'in', 'inherited', 'initialization', 'inline', 'interface',
+    'is', 'label', 'library', 'mod', 'nil', 'not', 'object', 'of', 'or', 'out',
+    'packed', 'procedure', 'program', 'property', 'raise', 'record', 'repeat',
+    'resourcestring', 'set', 'shl', 'shr', 'string', 'then', 'threadvar', 'to',
+    'try', 'type', 'unit', 'until', 'uses', 'var', 'while', 'with', 'xor',
+    'absolute', 'abstract', 'assembler', 'automated', 'cdecl', 'contains',
+    'default', 'delayed', 'deprecated', 'dispid', 'dynamic', 'export', 'external',
+    'far', 'forward', 'implements', 'index', 'local', 'message', 'name', 'near',
+    'nodefault', 'overload', 'override', 'package', 'pascal', 'platform', 'private',
+    'protected', 'public', 'published', 'read', 'readonly', 'register', 'reintroduce',
+    'requires', 'resident', 'safecall', 'stdcall', 'stored', 'strict', 'varargs',
+    'virtual', 'write', 'writeonly', 'final', 'sealed', 'static'
   );
 
-{ TDelphiLexer }
+function IsKeyword(const strVal: string): Boolean;
+var
+  strKwd: string;
+begin
+  for strKwd in Keywords do
+  begin
+    if SameText(strVal, strKwd) then
+      Exit(True);
+  end;
+  Result := False;
+end;
 
 constructor TDelphiLexer.Create;
 begin
-  FobjKeywords := TDictionary<string, Boolean>.Create;
-  InitKeywords;
-end;
-
-destructor TDelphiLexer.Destroy;
-begin
-  FobjKeywords.Free;
-  inherited;
-end;
-
-procedure TDelphiLexer.InitKeywords;
-var
-  strKw: string;
-begin
-  for strKw in DELPHI_KEYWORDS do
-    FobjKeywords.Add(strKw, True);
-end;
-
-function TDelphiLexer.AtEnd: Boolean;
-begin
-  Result := FiPos > FiLen;
 end;
 
 function TDelphiLexer.CurrentChar: Char;
 begin
-  if FiPos <= FiLen then
-    Result := FstrSource[FiPos]
+  if IsAtEnd then
+    Result := #0
   else
-    Result := #0;
+    Result := FstrSource[FiPos];
 end;
 
 function TDelphiLexer.PeekChar(iOffset: Integer): Char;
 var
-  iNext: Integer;
+  iIdx: Integer;
 begin
-  iNext := FiPos + iOffset;
-  if iNext <= FiLen then
-    Result := FstrSource[iNext]
+  iIdx := FiPos + iOffset;
+  if (iIdx < 1) or (iIdx > Length(FstrSource)) then
+    Result := #0
   else
-    Result := #0;
+    Result := FstrSource[iIdx];
 end;
 
-function TDelphiLexer.Advance: Char;
+procedure TDelphiLexer.Advance;
 begin
-  Result := CurrentChar;
-  if not AtEnd then
+  if not IsAtEnd then
   begin
-    Inc(FiPos);
-    Inc(FiCol);
-  end;
-end;
-
-function TDelphiLexer.MakeToken(const tkKind: TDelphiTokenKind; const strVal: string): TDelphiToken;
-begin
-  Result.Kind := tkKind;
-  Result.Value := strVal;
-  Result.Line := FiLine;
-  Result.Col := FiCol;
-end;
-
-function TDelphiLexer.ReadString: TDelphiToken;
-var
-  objSB: TStringBuilder;
-  chCur: Char;
-begin
-  objSB := TStringBuilder.Create;
-  try
-    objSB.Append(Advance); // opening '
-    while not AtEnd do
+    if CurrentChar = #10 then
     begin
-      chCur := CurrentChar;
-      if chCur = '''' then
-      begin
-        objSB.Append(Advance);
-        if CurrentChar = '''' then
-          objSB.Append(Advance) // escaped ''
-        else
-          Break; // end of string
-      end
-      else if chCur = #13 then
-      begin
-        Break; // unterminated
-      end
-      else if chCur = #10 then
-      begin
-        Break; // unterminated
-      end
-      else
-        objSB.Append(Advance);
-    end;
-    Result := MakeToken(dtkString, objSB.ToString);
-  finally
-    objSB.Free;
-  end;
-end;
-
-function TDelphiLexer.ReadCharLiteral: TDelphiToken;
-var
-  objSB: TStringBuilder;
-begin
-  objSB := TStringBuilder.Create;
-  try
-    objSB.Append(Advance); // #
-    if CurrentChar = '$' then
-    begin
-      objSB.Append(Advance); // $
-      while CharInSet(CurrentChar, ['0'..'9', 'A'..'F', 'a'..'f']) do
-        objSB.Append(Advance);
+      Inc(FiLine);
+      FiCol := 1;
     end
     else
     begin
-      while CharInSet(CurrentChar, ['0'..'9']) do
-        objSB.Append(Advance);
+      Inc(FiCol);
     end;
-    Result := MakeToken(dtkCharLiteral, objSB.ToString);
-  finally
-    objSB.Free;
+    Inc(FiPos);
   end;
+end;
+
+function TDelphiLexer.IsAtEnd: Boolean;
+begin
+  Result := FiPos > Length(FstrSource);
+end;
+
+function TDelphiLexer.Match(const cExpected: Char): Boolean;
+begin
+  if IsAtEnd or (CurrentChar <> cExpected) then
+    Exit(False);
+  Advance;
+  Result := True;
+end;
+
+function TDelphiLexer.CreateToken(Kind: TDelphiTokenKind; const Value: string): TDelphiToken;
+begin
+  Result.Kind := Kind;
+  Result.Value := Value;
+  Result.Line := FiLine;
+  Result.Col := FiCol - Length(Value); // Approximate start col
+end;
+
+function TDelphiLexer.ReadIdentifierOrKeyword: TDelphiToken;
+var
+  strVal: string;
+begin
+  strVal := '';
+  while not IsAtEnd and (CurrentChar.IsLetterOrDigit or (CurrentChar = '_')) do
+  begin
+    strVal := strVal + CurrentChar;
+    Advance;
+  end;
+
+  if IsKeyword(strVal) then
+    Result := CreateToken(dtkKeyword, strVal)
+  else
+    Result := CreateToken(dtkIdentifier, strVal);
 end;
 
 function TDelphiLexer.ReadNumber: TDelphiToken;
 var
-  objSB: TStringBuilder;
+  strVal: string;
   bIsFloat: Boolean;
-  tkKind: TDelphiTokenKind;
 begin
-  objSB := TStringBuilder.Create;
+  strVal := '';
   bIsFloat := False;
-  try
-    if CurrentChar = '$' then
-    begin
-      objSB.Append(Advance); // $
-      while CharInSet(CurrentChar, ['0'..'9', 'A'..'F', 'a'..'f']) do
-        objSB.Append(Advance);
-      tkKind := dtkHexNumber;
-    end
-    else
-    begin
-      while CharInSet(CurrentChar, ['0'..'9']) do
-        objSB.Append(Advance);
-      if (CurrentChar = '.') and (PeekChar(1) <> '.') then
-      begin
-        bIsFloat := True;
-        objSB.Append(Advance); // .
-        while CharInSet(CurrentChar, ['0'..'9']) do
-          objSB.Append(Advance);
-      end;
-      if CharInSet(CurrentChar, ['E', 'e']) then
-      begin
-        bIsFloat := True;
-        objSB.Append(Advance); // E
-        if CharInSet(CurrentChar, ['+', '-']) then
-          objSB.Append(Advance);
-        while CharInSet(CurrentChar, ['0'..'9']) do
-          objSB.Append(Advance);
-      end;
-      if bIsFloat then tkKind := dtkFloat else tkKind := dtkInteger;
-    end;
-    Result := MakeToken(tkKind, objSB.ToString);
-  finally
-    objSB.Free;
-  end;
-end;
 
-function TDelphiLexer.ReadIdentOrKeyword: TDelphiToken;
-var
-  objSB: TStringBuilder;
-  strWord: string;
-  tkKind: TDelphiTokenKind;
-begin
-  objSB := TStringBuilder.Create;
-  try
-    while CharInSet(CurrentChar, ['A'..'Z', 'a'..'z', '0'..'9', '_']) do
-      objSB.Append(Advance);
-    strWord := objSB.ToString;
-    if FobjKeywords.ContainsKey(LowerCase(strWord)) then
-      tkKind := dtkKeyword
-    else
-      tkKind := dtkIdentifier;
-    Result := MakeToken(tkKind, strWord);
-  finally
-    objSB.Free;
-  end;
-end;
-
-function TDelphiLexer.ReadLineComment: TDelphiToken;
-var
-  objSB: TStringBuilder;
-begin
-  objSB := TStringBuilder.Create;
-  try
-    // Read // and all content until end of line
-    objSB.Append(Advance); // /
-    objSB.Append(Advance); // /
-    while not AtEnd and not CharInSet(CurrentChar, [#13, #10]) do
-      objSB.Append(Advance);
-    Result := MakeToken(dtkLineComment, objSB.ToString);
-  finally
-    objSB.Free;
-  end;
-end;
-
-function TDelphiLexer.ReadBraceComment: TDelphiToken;
-var
-  objSB: TStringBuilder;
-  bIsDir: Boolean;
-begin
-  objSB := TStringBuilder.Create;
-  try
-    objSB.Append(Advance); // {
-    bIsDir := (CurrentChar = '$');
-
-    if bIsDir then
-    begin
-      // Compiler directive: read until }
-      while not AtEnd and (CurrentChar <> '}') do
-      begin
-        if CurrentChar = #13 then
-        begin
-          Advance;
-          if CurrentChar = #10 then
-            Advance;
-          Inc(FiLine);
-          FiCol := 1;
-          objSB.Append(#10);
-        end
-        else if CurrentChar = #10 then
-        begin
-          Advance;
-          Inc(FiLine);
-          FiCol := 1;
-          objSB.Append(#10);
-        end
-        else
-          objSB.Append(Advance);
-      end;
-      if not AtEnd then
-        objSB.Append(Advance); // }
-      Result := MakeToken(dtkCompilerDir, objSB.ToString);
-    end
-    else
-    begin
-      // Block comment: read until }
-      while not AtEnd and (CurrentChar <> '}') do
-      begin
-        if CurrentChar = #13 then
-        begin
-          Advance;
-          if CurrentChar = #10 then
-            Advance;
-          Inc(FiLine);
-          FiCol := 1;
-          objSB.Append(#10);
-        end
-        else if CurrentChar = #10 then
-        begin
-          Advance;
-          Inc(FiLine);
-          FiCol := 1;
-          objSB.Append(#10);
-        end
-        else
-          objSB.Append(Advance);
-      end;
-      if not AtEnd then
-        objSB.Append(Advance); // }
-      Result := MakeToken(dtkBlockComment, objSB.ToString);
-    end;
-  finally
-    objSB.Free;
-  end;
-end;
-
-function TDelphiLexer.ReadParenStarComment: TDelphiToken;
-var
-  objSB: TStringBuilder;
-begin
-  objSB := TStringBuilder.Create;
-  try
-    objSB.Append(Advance); // (
-    objSB.Append(Advance); // *
-    while not AtEnd do
-    begin
-      if (CurrentChar = '*') and (PeekChar(1) = ')') then
-      begin
-        objSB.Append(Advance); // *
-        objSB.Append(Advance); // )
-        Break;
-      end
-      else if CurrentChar = #13 then
-      begin
-        Advance;
-        if CurrentChar = #10 then
-          Advance;
-        Inc(FiLine);
-        FiCol := 1;
-        objSB.Append(#10);
-      end
-      else if CurrentChar = #10 then
-      begin
-        Advance;
-        Inc(FiLine);
-        FiCol := 1;
-        objSB.Append(#10);
-      end
-      else
-        objSB.Append(Advance);
-    end;
-    Result := MakeToken(dtkBlockComment, objSB.ToString);
-  finally
-    objSB.Free;
-  end;
-end;
-
-function TDelphiLexer.ReadWhitespace: TDelphiToken;
-var
-  objSB: TStringBuilder;
-begin
-  objSB := TStringBuilder.Create;
-  try
-    while not AtEnd and CharInSet(CurrentChar, [' ', #9]) do
-      objSB.Append(Advance);
-    Result := MakeToken(dtkWhitespace, objSB.ToString);
-  finally
-    objSB.Free;
-  end;
-end;
-
-function TDelphiLexer.ReadNewline: TDelphiToken;
-var
-  strNl: string;
-begin
-  strNl := '';
-  if CurrentChar = #13 then
+  if CurrentChar = '$' then
   begin
-    strNl := strNl + Advance;
-    if CurrentChar = #10 then
-      strNl := strNl + Advance;
-  end
-  else
-    strNl := strNl + Advance; // #10
-  Inc(FiLine);
-  FiCol := 1;
-  Result := MakeToken(dtkNewline, strNl);
-end;
+    strVal := '$';
+    Advance;
+    while not IsAtEnd and (CurrentChar.IsLetterOrDigit) do
+    begin
+      strVal := strVal + CurrentChar;
+      Advance;
+    end;
+    Result := CreateToken(dtkHexNumber, strVal);
+    Exit;
+  end;
 
-function TDelphiLexer.Tokenize(const strSource: string): TList<TDelphiToken>;
-var
-  objList: TList<TDelphiToken>;
-  objTok: TDelphiToken;
-  chCur: Char;
-begin
-  FstrSource := strSource;
-  FiPos := 1;
-  FiLen := Length(strSource);
-  FiLine := 1;
-  FiCol := 1;
-
-  objList := TList<TDelphiToken>.Create;
-
-  while not AtEnd do
+  while not IsAtEnd and CurrentChar.IsDigit do
   begin
-    chCur := CurrentChar;
+    strVal := strVal + CurrentChar;
+    Advance;
+  end;
 
-    case chCur of
-      ' ', #9:
-        objList.Add(ReadWhitespace);
-
-      #13, #10:
-        objList.Add(ReadNewline);
-
-      '''':
-        objList.Add(ReadString);
-
-      '#':
-        objList.Add(ReadCharLiteral);
-
-      '$':
-        objList.Add(ReadNumber);
-
-      '0'..'9':
-        objList.Add(ReadNumber);
-
-      'A'..'Z', 'a'..'z', '_':
-        objList.Add(ReadIdentOrKeyword);
-
-      '{':
-        objList.Add(ReadBraceComment);
-
-      '(':
-        begin
-          if PeekChar(1) = '*' then
-            objList.Add(ReadParenStarComment)
-          else
-          begin
-            Advance;
-            objList.Add(MakeToken(dtkOpenParen, '('));
-          end;
-        end;
-
-      ')':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkCloseParen, ')'));
-        end;
-
-      '[':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkOpenBracket, '['));
-        end;
-
-      ']':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkCloseBracket, ']'));
-        end;
-
-      ':':
-        begin
-          Advance;
-          if CurrentChar = '=' then
-          begin
-            Advance;
-            objList.Add(MakeToken(dtkAssign, ':='));
-          end
-          else
-            objList.Add(MakeToken(dtkColon, ':'));
-        end;
-
-      ';':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkSemicolon, ';'));
-        end;
-
-      ',':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkComma, ','));
-        end;
-
-      '.':
-        begin
-          Advance;
-          if CurrentChar = '.' then
-          begin
-            Advance;
-            objList.Add(MakeToken(dtkDotDot, '..'));
-          end
-          else
-            objList.Add(MakeToken(dtkDot, '.'));
-        end;
-
-      '@':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkAt, '@'));
-        end;
-
-      '^':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkCaret, '^'));
-        end;
-
-      '+':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkPlus, '+'));
-        end;
-
-      '-':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkMinus, '-'));
-        end;
-
-      '*':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkStar, '*'));
-        end;
-
-      '/':
-        begin
-          if PeekChar(1) = '/' then
-            objList.Add(ReadLineComment)
-          else
-          begin
-            Advance;
-            objList.Add(MakeToken(dtkSlash, '/'));
-          end;
-        end;
-
-      '=':
-        begin
-          Advance;
-          objList.Add(MakeToken(dtkEqual, '='));
-        end;
-
-      '<':
-        begin
-          Advance;
-          if CurrentChar = '>' then
-          begin
-            Advance;
-            objList.Add(MakeToken(dtkNotEqual, '<>'));
-          end
-          else if CurrentChar = '=' then
-          begin
-            Advance;
-            objList.Add(MakeToken(dtkLessOrEqual, '<='));
-          end
-          else
-            objList.Add(MakeToken(dtkLess, '<'));
-        end;
-
-      '>':
-        begin
-          Advance;
-          if CurrentChar = '=' then
-          begin
-            Advance;
-            objList.Add(MakeToken(dtkGreaterOrEqual, '>='));
-          end
-          else
-            objList.Add(MakeToken(dtkGreater, '>'));
-        end;
-
-    else
-      // Unknown character — emit as identifier/skip
+  if (CurrentChar = '.') and (PeekChar(1) <> '.') and PeekChar(1).IsDigit then
+  begin
+    bIsFloat := True;
+    strVal := strVal + '.';
+    Advance;
+    while not IsAtEnd and CurrentChar.IsDigit do
+    begin
+      strVal := strVal + CurrentChar;
       Advance;
     end;
   end;
 
-  objTok := MakeToken(dtkEOF, '');
-  objList.Add(objTok);
+  if (CurrentChar = 'e') or (CurrentChar = 'E') then
+  begin
+    bIsFloat := True;
+    strVal := strVal + CurrentChar;
+    Advance;
+    if (CurrentChar = '+') or (CurrentChar = '-') then
+    begin
+      strVal := strVal + CurrentChar;
+      Advance;
+    end;
+    while not IsAtEnd and CurrentChar.IsDigit do
+    begin
+      strVal := strVal + CurrentChar;
+      Advance;
+    end;
+  end;
 
-  Result := objList;
+  if bIsFloat then
+    Result := CreateToken(dtkFloat, strVal)
+  else
+    Result := CreateToken(dtkInteger, strVal);
+end;
+
+function TDelphiLexer.ReadString: TDelphiToken;
+var
+  strVal: string;
+begin
+  strVal := '''';
+  Advance;
+  while not IsAtEnd do
+  begin
+    if CurrentChar = '''' then
+    begin
+      strVal := strVal + '''';
+      Advance;
+      if CurrentChar = '''' then
+      begin
+        strVal := strVal + '''';
+        Advance;
+      end
+      else
+        Break;
+    end
+    else
+    begin
+      strVal := strVal + CurrentChar;
+      Advance;
+    end;
+  end;
+  Result := CreateToken(dtkString, strVal);
+end;
+
+function TDelphiLexer.ReadCharLiteral: TDelphiToken;
+var
+  strVal: string;
+begin
+  strVal := '#';
+  Advance;
+  if CurrentChar = '$' then
+  begin
+    strVal := strVal + '$';
+    Advance;
+    while not IsAtEnd and CurrentChar.IsLetterOrDigit do
+    begin
+      strVal := strVal + CurrentChar;
+      Advance;
+    end;
+  end
+  else
+  begin
+    while not IsAtEnd and CurrentChar.IsDigit do
+    begin
+      strVal := strVal + CurrentChar;
+      Advance;
+    end;
+  end;
+  Result := CreateToken(dtkCharLiteral, strVal);
+end;
+
+function TDelphiLexer.ReadLineComment: TDelphiToken;
+var
+  strVal: string;
+begin
+  strVal := '//';
+  Advance; // /
+  Advance; // /
+  while not IsAtEnd and (CurrentChar <> #13) and (CurrentChar <> #10) do
+  begin
+    strVal := strVal + CurrentChar;
+    Advance;
+  end;
+  Result := CreateToken(dtkLineComment, strVal);
+end;
+
+function TDelphiLexer.ReadBlockCommentOrCompilerDir(cEnd: Char): TDelphiToken;
+var
+  strVal: string;
+  bIsCompilerDir: Boolean;
+begin
+  strVal := CurrentChar;
+  Advance;
+  bIsCompilerDir := (CurrentChar = '$');
+  while not IsAtEnd do
+  begin
+    if (cEnd = ')') and (CurrentChar = '*') and (PeekChar(1) = ')') then
+    begin
+      strVal := strVal + '*)';
+      Advance;
+      Advance;
+      Break;
+    end
+    else if (cEnd = '}') and (CurrentChar = '}') then
+    begin
+      strVal := strVal + '}';
+      Advance;
+      Break;
+    end
+    else
+    begin
+      strVal := strVal + CurrentChar;
+      Advance;
+    end;
+  end;
+
+  if bIsCompilerDir then
+    Result := CreateToken(dtkCompilerDir, strVal)
+  else
+    Result := CreateToken(dtkBlockComment, strVal);
+end;
+
+function TDelphiLexer.NextToken: TDelphiToken;
+var
+  c: Char;
+  strWs: string;
+begin
+  if IsAtEnd then
+    Exit(CreateToken(dtkEOF, ''));
+
+  c := CurrentChar;
+
+  if c = #13 then
+  begin
+    Advance;
+    if CurrentChar = #10 then
+      Advance;
+    Exit(CreateToken(dtkNewline, sLineBreak));
+  end;
+
+  if c = #10 then
+  begin
+    Advance;
+    Exit(CreateToken(dtkNewline, #10));
+  end;
+
+  if c.IsWhiteSpace then
+  begin
+    strWs := '';
+    while not IsAtEnd and CurrentChar.IsWhiteSpace and (CurrentChar <> #13) and (CurrentChar <> #10) do
+    begin
+      strWs := strWs + CurrentChar;
+      Advance;
+    end;
+    Exit(CreateToken(dtkWhitespace, strWs));
+  end;
+
+  if c.IsLetter or (c = '_') then
+    Exit(ReadIdentifierOrKeyword);
+
+  if c.IsDigit or (c = '$') then
+    Exit(ReadNumber);
+
+  if c = '''' then
+    Exit(ReadString);
+
+  if c = '#' then
+    Exit(ReadCharLiteral);
+
+  case c of
+    ':':
+      begin
+        Advance;
+        if Match('=') then
+          Exit(CreateToken(dtkAssign, ':='))
+        else
+          Exit(CreateToken(dtkColon, ':'));
+      end;
+    '<':
+      begin
+        Advance;
+        if Match('=') then
+          Exit(CreateToken(dtkLessOrEqual, '<='))
+        else if Match('>') then
+          Exit(CreateToken(dtkNotEqual, '<>'))
+        else
+          Exit(CreateToken(dtkLess, '<'));
+      end;
+    '>':
+      begin
+        Advance;
+        if Match('=') then
+          Exit(CreateToken(dtkGreaterOrEqual, '>='))
+        else
+          Exit(CreateToken(dtkGreater, '>'));
+      end;
+    '.':
+      begin
+        Advance;
+        if Match('.') then
+          Exit(CreateToken(dtkDotDot, '..'))
+        else
+          Exit(CreateToken(dtkDot, '.'));
+      end;
+    '/':
+      begin
+        if PeekChar(1) = '/' then
+          Exit(ReadLineComment)
+        else
+        begin
+          Advance;
+          Exit(CreateToken(dtkSlash, '/'));
+        end;
+      end;
+    '(':
+      begin
+        if PeekChar(1) = '*' then
+          Exit(ReadBlockCommentOrCompilerDir(')'))
+        else
+        begin
+          Advance;
+          Exit(CreateToken(dtkOpenParen, '('));
+        end;
+      end;
+    '{':
+      Exit(ReadBlockCommentOrCompilerDir('}'));
+    ')': begin Advance; Exit(CreateToken(dtkCloseParen, ')')); end;
+    '+': begin Advance; Exit(CreateToken(dtkPlus, '+')); end;
+    '-': begin Advance; Exit(CreateToken(dtkMinus, '-')); end;
+    '*': begin Advance; Exit(CreateToken(dtkStar, '*')); end;
+    '=': begin Advance; Exit(CreateToken(dtkEqual, '=')); end;
+    ',': begin Advance; Exit(CreateToken(dtkComma, ',')); end;
+    ';': begin Advance; Exit(CreateToken(dtkSemicolon, ';')); end;
+    '[': begin Advance; Exit(CreateToken(dtkOpenBracket, '[')); end;
+    ']': begin Advance; Exit(CreateToken(dtkCloseBracket, ']')); end;
+    '@': begin Advance; Exit(CreateToken(dtkAt, '@')); end;
+    '^': begin Advance; Exit(CreateToken(dtkCaret, '^')); end;
+  else
+    begin
+      Advance;
+      Exit(CreateToken(dtkEOF, '')); // Unknown fallback
+    end;
+  end;
+end;
+
+function TDelphiLexer.Tokenize(const strSource: string): TList<TDelphiToken>;
+var
+  objToken: TDelphiToken;
+begin
+  FstrSource := strSource;
+  FiPos := 1;
+  FiLine := 1;
+  FiCol := 1;
+  Result := TList<TDelphiToken>.Create;
+  repeat
+    objToken := NextToken;
+    Result.Add(objToken);
+  until objToken.Kind = dtkEOF;
 end;
 
 end.
