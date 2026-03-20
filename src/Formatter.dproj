@@ -1,4 +1,4 @@
-﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{976B2151-4366-43D4-BE24-52608111B38A}</ProjectGuid>
         <MainSource>Formatter.dpr</MainSource>
@@ -173,8 +173,10 @@
         <DCCReference Include="uFormatter.Main.pas"/>
         <DCCReference Include="Model\uFormatter.Config.pas"/>
         <DCCReference Include="Controller\uDelphi.Lexer.pas"/>
+        <DCCReference Include="Controller\uDelphi.Formatter.Base.pas"/>
+        <DCCReference Include="Controller\uDelphi.Formatter.Rules.pas"/>
+        <DCCReference Include="Controller\uDelphi.Formatter.Handlers.pas"/>
         <DCCReference Include="Controller\uDelphi.Formatter.pas"/>
-        <DCCReference Include="Controller\uWeb.Server.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

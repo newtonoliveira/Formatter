@@ -10,7 +10,7 @@ uses
   uFormatter.Config in 'Model\uFormatter.Config.pas',
   uDelphi.Lexer in 'Controller\uDelphi.Lexer.pas',
   uDelphi.Formatter in 'Controller\uDelphi.Formatter.pas',
-  uWeb.Server in 'Controller\uWeb.Server.pas';
+  uFormatter.Config.View in 'View\uFormatter.Config.View.pas';
 
 begin
   try
